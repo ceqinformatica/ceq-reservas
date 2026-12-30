@@ -60,6 +60,7 @@ const db = {
   lista_espera: [{ id: 40, espacio_id: 3, email: 'espera@example.com', nombre: 'Lola Espera', mes: '2026-11', creado_en: '2026-11-12T10:00:00+00:00', avisado_en: null }],
   reportes_errores: [{ id: 50, mensaje: 'No carga\nel calendario', url: 'https://ceq-una.com/reservas/', navegador: 'Mozilla', leido: false, created_at: '2026-11-13T10:00:00', estado: 'nuevo', nota: null }],
   registro_actividad: [{ id: 60, creado_en: '2026-11-14T10:00:00+00:00', rol: 'admin', accion: 'Canceló una reserva', detalle: '#151' }],
+  encuesta_respuestas: [{ id: 80, encuesta_id: 'e1', envio: '11111111-1111-4111-8111-111111111111', lugar: 'pagina', respuestas: { p1: 5, p2: ['o1', 'o2'] }, textos: { p3: "Muy bien \"$\" O'Higgins" }, creado_en: '2026-11-14T10:00:00+00:00' }],
   correos_pendientes: [{ id: 70, destinatarios: ['x@example.com'], asunto: 'Pendiente con código', html: 'Código: ABC', texto: null, responder_a: null, estado: 'pendiente', intentos: 0,
     proximo_intento: '2030-01-01T00:00:00+00:00', reclamado_hasta: null, ultimo_error: null, creado_en: '2026-11-15T10:00:00+00:00', enviado_en: null }]
 };
@@ -105,12 +106,22 @@ const intentar = async (base, sql) => { try { await base.query(sql); return 'ok'
   res = await fetch('http://127.0.0.1:3979/api/superadmin/copia?formato=json', { headers: { cookie: `admin_token=${token('superadmin')}` } });
   const copia = await res.json();
   anotar('El admin supremo la baja como archivo .json', res.status === 200 && /attachment; filename="reservas-ceq-\d{4}-\d{2}-\d{2}-completa\.json"/.test(res.headers.get('content-disposition') || ''), String(res.status));
-  anotar('Trae las 8 tablas con todas sus filas', copia.formato === 'copia-ceq-reservas' && copia.version === 1 &&
-    ['espacios', 'meses_habilitados', 'configuracion', 'reservas', 'bloqueos', 'lista_espera', 'reportes_errores', 'registro_actividad'].every(t => Array.isArray(copia.tablas[t])) &&
+  anotar('Trae las 9 tablas de datos (todas menos la cola de correos) con todas sus filas', copia.formato === 'copia-ceq-reservas' && copia.version === 1 &&
+    ['espacios', 'meses_habilitados', 'configuracion', 'reservas', 'bloqueos', 'lista_espera', 'reportes_errores', 'registro_actividad', 'encuesta_respuestas'].every(t => Array.isArray(copia.tablas[t])) &&
     copia.tablas.reservas.length === 4 && copia.tablas.bloqueos.length === 1, JSON.stringify(Object.keys(copia.tablas || {})));
   anotar('No trae la contraseña de los admins ni la cola de correos', !copia.tablas.configuracion.some(f => f.clave === 'admin_password_hash') && !copia.tablas.correos_pendientes &&
     !JSON.stringify(copia).includes('$2a$12$'), '');
   anotar('Las reservas llevan su código cifrado (así los códigos siguen sirviendo)', copia.tablas.reservas.every(f => f.codigo_cancelacion_hash), '');
+
+  // Una copia de antes de las encuestas (sin esa tabla) se sigue restaurando
+  const vieja = JSON.parse(JSON.stringify(copia));
+  delete vieja.tablas.encuesta_respuestas;
+  const archivoViejo = path.join(os.tmpdir(), `ceq-copia-vieja-${marca}.json`);
+  fs.writeFileSync(archivoViejo, JSON.stringify(vieja));
+  let errorVieja = '';
+  try { await cargarEnBaseNueva(armarSql(leerCopia(archivoViejo)).sql); } catch (e) { errorVieja = e.message; }
+  anotar('Una copia vieja, sin la tabla de encuestas, se restaura igual', !errorVieja, errorVieja);
+  fs.unlinkSync(archivoViejo);
 
   // ===== restaurar.js + una base nueva =====
   const archivoJson = path.join(os.tmpdir(), `ceq-copia-${marca}.json`);
@@ -128,9 +139,11 @@ const intentar = async (base, sql) => { try { await base.query(sql); return 'ok'
     const uno = async q => (await base.query(q)).rows;
     const cuenta = async t => (await uno(`select count(*)::int n from public.${t}`))[0].n;
     const cuentas = {};
-    for (const t of ['espacios', 'meses_habilitados', 'reservas', 'bloqueos', 'lista_espera', 'reportes_errores', 'registro_actividad']) cuentas[t] = await cuenta(t);
-    anotar('Quedan todas las filas (3 espacios, 2 meses, 4 reservas, 1 bloqueo, 1 en la lista, 1 reporte, 1 registro)',
-      JSON.stringify(cuentas) === JSON.stringify({ espacios: 3, meses_habilitados: 2, reservas: 4, bloqueos: 1, lista_espera: 1, reportes_errores: 1, registro_actividad: 1 }), JSON.stringify(cuentas));
+    for (const t of ['espacios', 'meses_habilitados', 'reservas', 'bloqueos', 'lista_espera', 'reportes_errores', 'registro_actividad', 'encuesta_respuestas']) cuentas[t] = await cuenta(t);
+    anotar('Quedan todas las filas (3 espacios, 2 meses, 4 reservas, 1 bloqueo, 1 en la lista, 1 reporte, 1 registro, 1 respuesta de encuesta)',
+      JSON.stringify(cuentas) === JSON.stringify({ espacios: 3, meses_habilitados: 2, reservas: 4, bloqueos: 1, lista_espera: 1, reportes_errores: 1, registro_actividad: 1, encuesta_respuestas: 1 }), JSON.stringify(cuentas));
+    const enc = (await uno('select respuestas, textos from public.encuesta_respuestas where id = 80'))[0];
+    anotar('La respuesta de la encuesta queda igual (opciones y texto libre)', !!enc && enc.respuestas.p1 === 5 && enc.respuestas.p2.join() === 'o1,o2' && enc.textos.p3 === "Muy bien \"$\" O'Higgins", JSON.stringify(enc));
     const reservas = await uno('select id, estado, codigo_cancelacion_hash, cancelada_por, acompanantes, reservado_por_admin, horario::text h from public.reservas order by id');
     anotar('Los números de reserva, los códigos cifrados y las cancelaciones quedan iguales', reservas.map(r => r.id).join() === '150,151,152,160' &&
       reservas.every(r => r.codigo_cancelacion_hash === 'hash' + r.id) && reservas[1].cancelada_por === 'moderador' && reservas[2].reservado_por_admin === true, JSON.stringify(reservas));

@@ -202,6 +202,24 @@ create table public.correos_pendientes (
 create index idx_correos_pendientes_estado on public.correos_pendientes (estado, proximo_intento);
 
 -- ---------------------------------------------------------------------
+-- ENCUESTA_RESPUESTAS: respuestas anónimas de las encuestas propias (migracion-encuestas.sql). Las
+-- preguntas están en configuracion (clave encuestas).
+-- respuestas: { pregunta: 1..5 | "opcion" | ["opcion", ...] }; textos: { pregunta: "texto libre" }.
+-- ---------------------------------------------------------------------
+create table public.encuesta_respuestas (
+  id          bigint generated always as identity primary key,
+  encuesta_id text not null,
+  envio       uuid not null unique,  -- lo genera la página: reintentar o completar no duplica
+  lugar       text not null,
+  respuestas  jsonb not null default '{}'::jsonb,
+  textos      jsonb not null default '{}'::jsonb,  -- texto libre aparte: se borra a los 6 meses
+  creado_en   timestamptz not null default now(),
+  constraint encuesta_respuestas_lugar_valido check (lugar in ('reserva', 'cancelar', 'pagina'))
+);
+
+create index idx_encuesta_respuestas_encuesta on public.encuesta_respuestas (encuesta_id, creado_en);
+
+-- ---------------------------------------------------------------------
 -- TRIGGERS: impiden, de forma atómica, una reserva sobre un bloqueo y un bloqueo
 -- sobre una reserva activa (el servidor también lo revisa antes, pero esta es la
 -- garantía final si las dos cosas pasan en el mismo instante).
@@ -376,6 +394,7 @@ alter table public.registro_actividad enable row level security;
 alter table public.configuracion     enable row level security;
 alter table public.lista_espera      enable row level security;
 alter table public.correos_pendientes enable row level security;
+alter table public.encuesta_respuestas enable row level security;
 
 -- Segunda barrera (AUD-14, migracion-permisos.sql): los roles públicos de Supabase (anon y
 -- authenticated) no tienen ningún permiso sobre las tablas, secuencias ni funciones, tampoco sobre

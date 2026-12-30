@@ -33,17 +33,33 @@ const anotar = (nombre, ok, detalle = '') => resultados.push({ nombre, ok, detal
 
   // Estructura
   const tablas = (await db.query(`select string_agg(tablename, ', ' order by tablename) t from pg_tables where schemaname = 'public'`)).rows[0].t;
-  anotar('Están las 9 tablas (sin cancelaciones, que se borró en AUD-14)', tablas === 'bloqueos, configuracion, correos_pendientes, espacios, lista_espera, meses_habilitados, registro_actividad, reportes_errores, reservas', tablas);
+  anotar('Están las 10 tablas (sin cancelaciones, que se borró en AUD-14)', tablas === 'bloqueos, configuracion, correos_pendientes, encuesta_respuestas, espacios, lista_espera, meses_habilitados, registro_actividad, reportes_errores, reservas', tablas);
   const esp = (await db.query('select id, nombre from espacios order by id')).rows.map(r => `${r.id}=${r.nombre}`).join(', ');
   anotar('Los 3 espacios con sus números (1 Altillo, 2 Sala, 3 Frente)', esp === '1=Altillo, 2=Sala de Reuniones, 3=Frente', esp);
   const rls = (await db.query(`select count(*)::int n from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity`)).rows[0].n;
-  anotar('RLS activado en las 9 tablas (solo el servidor puede leer y escribir)', rls === 9, String(rls));
+  anotar('RLS activado en las 10 tablas (solo el servidor puede leer y escribir)', rls === 10, String(rls));
   const columnaVieja = (await db.query(`select count(*)::int n from information_schema.columns where table_name = 'reservas' and column_name = 'codigo_cancelacion'`)).rows[0].n;
   anotar('Sin la columna vieja codigo_cancelacion (los códigos van solo cifrados)', columnaVieja === 0, String(columnaVieja));
   // migracion-permisos.sql ya está incluida: aplicarla sobre el esquema no tiene que dar error
   let errorMigracion = '';
   try { await db.exec(fs.readFileSync(path.join(path.dirname(archivoSql), 'migracion-permisos.sql'), 'utf8')); } catch (e) { errorMigracion = e.message; }
   anotar('migracion-permisos.sql se puede aplicar sobre el esquema (no cambia nada)', !errorMigracion, errorMigracion);
+
+  // Encuestas: la migración sobre el esquema, y sola sobre una base vacía (dos veces)
+  const migracionEncuestas = fs.readFileSync(path.join(path.dirname(archivoSql), 'migracion-encuestas.sql'), 'utf8');
+  let errorEncuestas = '';
+  try {
+    await db.exec(migracionEncuestas);
+    const vacia = new PGlite();
+    await vacia.exec('create role anon; create role authenticated;');
+    await vacia.exec(migracionEncuestas);
+    await vacia.exec(migracionEncuestas);
+  } catch (e) { errorEncuestas = e.message; }
+  anotar('migracion-encuestas.sql se puede correr más de una vez (con y sin la tabla)', !errorEncuestas, errorEncuestas);
+  const respuesta = (envio, lugar) => `insert into encuesta_respuestas (encuesta_id, envio, lugar) values ('e1', '${envio}', '${lugar}')`;
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  anotar('Encuestas: un envío no se repite (23505) y el lugar tiene que ser conocido (23514)', await ok(respuesta(uuid, 'pagina')) === 'ok'
+    && await ok(respuesta(uuid, 'reserva')) === '23505' && await ok(respuesta('22222222-2222-4222-8222-222222222222', 'otro')) === '23514');
 
   // Regla anti-superposición
   anotar('Reserva Frente 07:00-10:00', await ok(reserva(3, '2026-11-10', '07:00', '10:00')) === 'ok');

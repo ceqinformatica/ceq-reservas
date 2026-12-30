@@ -765,6 +765,8 @@ const CONFIG_POR_DEFECTO = {
   // Términos y Política de privacidad (admin supremo > Avanzado > Términos y privacidad)
   legal_terminos: LEGAL_POR_DEFECTO.terminos,
   legal_privacidad: LEGAL_POR_DEFECTO.privacidad,
+  // Encuestas propias (admin supremo > Avanzado > Página pública > Encuestas)
+  encuestas: [],
   // Ventana de novedades que ve la gente al entrar (una vez por navegador y por versión). Se
   // escribe desde el admin supremo; este es el contenido inicial.
   ventana_novedades: {
@@ -784,7 +786,7 @@ const CONFIG_POR_DEFECTO = {
 };
 let config = { ...CONFIG_POR_DEFECTO };
 // Las que se guardan en la tabla como JSON (el resto, como texto simple)
-const CLAVES_CONFIG_JSON = ['espacios_def', 'turnos_frente', 'avisos_ocultos', 'ventana_novedades', 'motivos_frente', 'pausa_reservas', 'reglas_espacios', 'textos_pagina', 'anuncio', 'plantillas_correo', 'legal_terminos', 'legal_privacidad', 'avisos_destinatarios', 'respuestas_listas'];
+const CLAVES_CONFIG_JSON = ['espacios_def', 'turnos_frente', 'avisos_ocultos', 'ventana_novedades', 'motivos_frente', 'pausa_reservas', 'reglas_espacios', 'textos_pagina', 'anuncio', 'plantillas_correo', 'legal_terminos', 'legal_privacidad', 'avisos_destinatarios', 'respuestas_listas', 'encuestas'];
 const LIMITES_NOVEDADES = { titulo: 80, intro: 600, bloques: 6, bloqueTitulo: 60, bloqueTexto: 400, cierre: 600 };
 
 // Valida cada valor de configuración. Devuelve el valor normalizado o lanza un Error con un
@@ -871,6 +873,7 @@ const VALIDADORES_CONFIG = {
   plantillas_correo: validarPlantillasCorreo,
   avisos_destinatarios: validarAvisosDestinatarios,
   respuestas_listas: validarRespuestasListas,
+  encuestas: valor => validarListaEncuestas(valor),
   legal_terminos: valor => validarDocumentoLegal(valor),
   legal_privacidad: valor => validarDocumentoLegal(valor),
   espacios_def: validarEspaciosDef,
@@ -1196,15 +1199,20 @@ const LIMITE_CORREOS_OPCIONALES = 250;
 // Reservas por día de una misma persona (por correo o celular), contando las canceladas (N4)
 const MAX_RESERVAS_POR_PERSONA_DIA = 5;
 
-// Instante (ISO, en UTC) en que empezó el día de hoy en Paraguay
-function inicioDelDiaEnAsuncion() {
-  const medianocheUtc = hoyEnAsuncion(); // 00:00 UTC de la fecha de hoy en Paraguay
+// Instante (ISO, en UTC) en que empezó el día 'AAAA-MM-DD' en Paraguay
+function medianocheEnAsuncion(fechaISO) {
+  const medianocheUtc = new Date(fechaISO + 'T00:00:00Z');
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Asuncion', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
   }).formatToParts(medianocheUtc).map(x => [x.type, x.value]));
   // Qué hora marca el reloj de Paraguay en ese instante: la diferencia es el huso (hoy, 3 horas)
   const relojParaguay = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute));
   return new Date(2 * medianocheUtc.getTime() - relojParaguay).toISOString();
+}
+
+// Instante (ISO, en UTC) en que empezó el día de hoy en Paraguay
+function inicioDelDiaEnAsuncion() {
+  return medianocheEnAsuncion(hoyEnAsuncion().toISOString().slice(0, 10));
 }
 
 // Cuántas filas de `tabla` tienen la fecha `columna` desde que empezó el día (hasta `tope`)
@@ -1277,6 +1285,8 @@ app.use(cors({
 // Limitar tamaño de payloads. Los Términos y la Privacidad enteros (editor del admin supremo)
 // ocupan unos 15 KB y pueden crecer: esas rutas aceptan hasta 400 KB; todo lo demás, 10 KB.
 app.use('/api/superadmin/legal', express.json({ limit: '400kb' }));
+// Una encuesta completa (8 preguntas con 10 opciones) puede pasar los 10 KB
+app.use('/api/superadmin/encuestas', express.json({ limit: '40kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
@@ -1385,6 +1395,18 @@ const listaEsperaLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Demasiadas inscripciones seguidas. Probá de nuevo más tarde.' }
+});
+
+// Respuestas de encuestas: cada toque manda un pedido y en el WiFi de la facultad muchas personas
+// salen con la misma IP. El tope del día (MAX_RESPUESTAS_ENCUESTA_POR_DIA) cuida el espacio de la base.
+const encuestasLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 1200,
+  keyGenerator: obtenerIpCliente,
+  handler: registrar429,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Demasiadas respuestas seguidas. Probá de nuevo más tarde.' }
 });
 
 // Límite genérico para endpoints públicos de solo lectura (más permisivo, pero
@@ -2250,7 +2272,8 @@ app.get('/api/configuracion', lecturaPublicaLimiter, (req, res) => {
       }];
     })),
     textos: Object.fromEntries(Object.entries(TEXTOS_PAGINA).map(([k, d]) => [k, config.textos_pagina[k] != null ? config.textos_pagina[k] : d.defecto])),
-    anuncio: anuncioVigente()
+    anuncio: anuncioVigente(),
+    encuesta: encuestaVigente()
   });
 });
 
@@ -4658,6 +4681,419 @@ app.post('/api/superadmin/configuracion', verifyAdminToken, verifySuperAdmin, ve
   }
 });
 
+// ========== ENCUESTAS PROPIAS (admin supremo > Avanzado > Página pública > Encuestas) ==========
+// La gente no completa formularios externos: la encuesta se responde en la misma página, es
+// anónima (no se guarda nombre, correo, IP, huella ni número de reserva) y cada respuesta se guarda
+// apenas se toca. La definición va en `configuracion` (clave encuestas) y las respuestas en la tabla
+// encuesta_respuestas (migracion-encuestas.sql). El servidor funciona igual si la tabla no existe.
+const MAX_ENCUESTAS = 12;
+const MAX_RESPUESTAS_ENCUESTA_POR_DIA = 1500;
+const MAX_TEXTO_ENCUESTA = 500;
+const MAX_COMENTARIOS_ENCUESTA = 300;
+const TIPOS_PREGUNTA = ['estrellas', 'opcion', 'varias', 'texto'];
+const TIPOS_CON_OPCIONES = ['opcion', 'varias'];
+const LUGARES_ENCUESTA = { reserva: 'Reserva confirmada', cancelar: 'Después de cancelar', pagina: 'Página de reservas' };
+const GRACIAS_POR_DEFECTO = '¡Gracias por tu opinión!';
+// Los ids empiezan con e, p u o: así nunca coinciden con claves como __proto__
+const ID_ENCUESTA = /^e[0-9a-z]{1,30}$/;
+const ID_PREGUNTA = /^p[0-9a-z]{1,30}$/;
+const ID_OPCION = /^o[0-9a-z]{1,30}$/;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const esObjeto = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const faltaTabla = error => ['42P01', 'PGRST205'].includes(error && error.code);
+const nuevoIdEncuesta = prefijo => prefijo + Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
+
+// Valida y normaliza una encuesta (con todos sus ids ya puestos). Lanza un Error con el mensaje
+// para mostrar en el panel. Se usa al guardar y al leer de la base.
+function validarEncuesta(valor) {
+  if (!esObjeto(valor)) throw new Error('La encuesta no es válida');
+  const texto = (v, min, max, nombre) => {
+    if (v != null && typeof v !== 'string') throw new Error(`${nombre} no es válido`);
+    const s = String(v == null ? '' : v).replace(/\r\n/g, '\n').trim();
+    if (s.length < min) throw new Error(`Falta ${nombre.toLowerCase()}`);
+    if (s.length > max) throw new Error(`${nombre} puede tener hasta ${max} caracteres`);
+    return s;
+  };
+  if (!ID_ENCUESTA.test(valor.id)) throw new Error('La encuesta no tiene un identificador válido');
+  const titulo = texto(valor.titulo, 1, 80, 'El título');
+  const intro = texto(valor.intro, 0, 300, 'El texto de introducción');
+  const gracias = texto(valor.gracias, 0, 200, 'El mensaje de agradecimiento');
+  if (typeof valor.activa !== 'boolean') throw new Error('El campo activa debe ser true o false');
+  const hasta = valor.hasta == null || valor.hasta === '' ? null : valor.hasta;
+  if (hasta !== null && !esFechaValida(hasta)) throw new Error('La fecha "hasta" no es válida');
+  const lugares = Array.isArray(valor.lugares) ? [...new Set(valor.lugares)] : [];
+  if (lugares.length === 0 || lugares.some(l => !Object.hasOwn(LUGARES_ENCUESTA, l))) {
+    throw new Error('Elegí dónde se muestra la encuesta (reserva confirmada, después de cancelar o página de reservas)');
+  }
+  if (!Array.isArray(valor.preguntas) || valor.preguntas.length < 1 || valor.preguntas.length > 8) {
+    throw new Error('La encuesta tiene que tener entre 1 y 8 preguntas');
+  }
+  const usados = new Set();
+  const idUnico = (id, regex) => {
+    if (typeof id !== 'string' || !regex.test(id) || usados.has(id)) throw new Error('La encuesta tiene un identificador inválido o repetido');
+    usados.add(id);
+    return id;
+  };
+  const preguntas = valor.preguntas.map((p, i) => {
+    const n = i + 1;
+    if (!esObjeto(p) || !TIPOS_PREGUNTA.includes(p.tipo)) throw new Error(`El tipo de la pregunta ${n} no es válido`);
+    const enunciado = texto(p.texto, 1, 200, `El texto de la pregunta ${n}`);
+    let opciones = [];
+    if (TIPOS_CON_OPCIONES.includes(p.tipo)) {
+      if (!Array.isArray(p.opciones) || p.opciones.length < 2 || p.opciones.length > 10) {
+        throw new Error(`La pregunta ${n} tiene que tener entre 2 y 10 opciones`);
+      }
+      opciones = p.opciones.map(o => ({ id: idUnico(o && o.id, ID_OPCION), texto: texto(o && o.texto, 1, 80, `El texto de una opción de la pregunta ${n}`) }));
+      if (new Set(opciones.map(o => o.texto.toLowerCase())).size !== opciones.length) {
+        throw new Error(`La pregunta ${n} tiene opciones repetidas`);
+      }
+    }
+    return { id: idUnico(p.id, ID_PREGUNTA), tipo: p.tipo, texto: enunciado, opciones };
+  });
+  const creada = typeof valor.creada_en === 'string' && Number.isFinite(Date.parse(valor.creada_en)) ? valor.creada_en : new Date(0).toISOString();
+  return { id: valor.id, titulo, intro, gracias, activa: valor.activa, hasta, lugares, creada_en: creada, preguntas };
+}
+
+// Lo guardado en la base: una encuesta inválida se saltea (no tumba a las demás) y queda como
+// máximo una activa
+function validarListaEncuestas(valor) {
+  if (!Array.isArray(valor)) throw new Error('encuestas tiene que ser una lista');
+  const lista = [];
+  let hayActiva = false;
+  for (const cruda of valor) {
+    try {
+      const e = validarEncuesta(cruda);
+      if (lista.some(o => o.id === e.id)) throw new Error('identificador repetido');
+      if (e.activa && hayActiva) e.activa = false;
+      hayActiva = hayActiva || e.activa;
+      lista.push(e);
+    } catch (err) {
+      console.error('⚠️ Se ignora una encuesta inválida de la base:', err.message);
+    }
+  }
+  return lista.slice(0, MAX_ENCUESTAS);
+}
+
+// Ids de las preguntas y opciones al guardar: se conservan los que ya existían en esta encuesta
+// (corregir un texto no pierde respuestas); lo que llega sin id, con uno desconocido o repetido
+// recibe uno nuevo, igual que una pregunta que cambió de tipo
+function asignarIdsEncuesta(preguntas, anterior) {
+  if (!Array.isArray(preguntas)) return preguntas;
+  const preguntasAntes = new Map(((anterior && anterior.preguntas) || []).map(p => [p.id, p]));
+  const opcionesAntes = new Set([...preguntasAntes.values()].flatMap(p => p.opciones.map(o => o.id)));
+  const usados = new Set();
+  const elegir = (id, sirve, prefijo) => {
+    const final = typeof id === 'string' && sirve(id) && !usados.has(id) ? id : nuevoIdEncuesta(prefijo);
+    usados.add(final);
+    return final;
+  };
+  return preguntas.map(p => {
+    if (!esObjeto(p)) return p;
+    return {
+      ...p,
+      id: elegir(p.id, id => preguntasAntes.has(id) && preguntasAntes.get(id).tipo === p.tipo, 'p'),
+      opciones: TIPOS_CON_OPCIONES.includes(p.tipo) && Array.isArray(p.opciones)
+        ? p.opciones.map(o => esObjeto(o) ? { ...o, id: elegir(o.id, id => opcionesAntes.has(id), 'o') } : o)
+        : []
+    };
+  });
+}
+
+const encuestaVencida = e => !!e.hasta && e.hasta < hoyEnAsuncion().toISOString().slice(0, 10);
+
+// La que ve la gente: la activa que no venció
+function encuestaVigente() {
+  const e = config.encuestas.find(x => x.activa && !encuestaVencida(x));
+  if (!e) return null;
+  return { id: e.id, titulo: e.titulo, intro: e.intro, gracias: e.gracias || GRACIAS_POR_DEFECTO, lugares: e.lugares, preguntas: e.preguntas };
+}
+
+// De lo que mandó la persona, solo lo que corresponde a preguntas y opciones que existen hoy. Se
+// recorre la encuesta (no lo recibido), así no entran claves raras como __proto__.
+function limpiarRespuestasEncuesta(encuesta, enviadas) {
+  const respuestas = {}, textos = {};
+  const invalida = () => { throw new Error('Alguna respuesta no es válida'); };
+  for (const p of encuesta.preguntas) {
+    if (!Object.hasOwn(enviadas, p.id)) continue;
+    const v = enviadas[p.id];
+    if (v === null || v === '') continue;
+    if (p.tipo === 'estrellas') {
+      if (!Number.isInteger(v) || v < 1 || v > 5) invalida();
+      respuestas[p.id] = v;
+    } else if (p.tipo === 'texto') {
+      if (typeof v !== 'string') invalida();
+      // La base no acepta el carácter nulo ni medios emojis; el corte es por caracteres enteros
+      const limpio = Array.from(v.replace(/\u0000/g, '').toWellFormed().trim()).slice(0, MAX_TEXTO_ENCUESTA).join('').trim();
+      if (limpio) textos[p.id] = limpio;
+    } else {
+      const elegidas = Array.isArray(v) ? v : [v];
+      if (elegidas.some(x => typeof x !== 'string') || (p.tipo === 'opcion' && elegidas.length > 1)) invalida();
+      const existentes = p.opciones.map(o => o.id).filter(id => elegidas.includes(id));
+      if (existentes.length) respuestas[p.id] = p.tipo === 'opcion' ? existentes[0] : existentes;
+    }
+  }
+  return { respuestas, textos };
+}
+
+app.post('/api/encuestas/:id/respuestas', encuestasLimiter, async (req, res) => {
+  try {
+    const encuesta = encuestaVigente();
+    if (!encuesta || encuesta.id !== req.params.id) {
+      return res.status(404).json({ error: 'Esa encuesta ya no está disponible' });
+    }
+    const b = req.body || {};
+    if (typeof b.envio !== 'string' || !UUID_REGEX.test(b.envio) || typeof b.lugar !== 'string' ||
+        !Object.hasOwn(LUGARES_ENCUESTA, b.lugar) || !esObjeto(b.respuestas)) {
+      return res.status(400).json({ error: 'Datos de la encuesta inválidos' });
+    }
+    let limpias;
+    try {
+      limpias = limpiarRespuestasEncuesta(encuesta, b.respuestas);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+    if (!Object.keys(limpias.respuestas).length && !Object.keys(limpias.textos).length) {
+      return res.status(400).json({ error: 'No hay ninguna respuesta para guardar' });
+    }
+    const envio = b.envio.toLowerCase();
+    const buscar = async () => {
+      const { data, error } = await supabase.from('encuesta_respuestas').select('encuesta_id').eq('envio', envio).maybeSingle();
+      if (error) throw error;
+      return data;
+    };
+    const fila = { lugar: b.lugar, respuestas: limpias.respuestas, textos: limpias.textos };
+    let existente = await buscar();
+    if (!existente) {
+      // ¿Ya hay MAX respuestas nuevas hoy? Se pide solo la que haría de tope (Supabase no
+      // devuelve más de 1000 filas por pedido)
+      const { data: tope, error: errorTope } = await supabase.from('encuesta_respuestas').select('id')
+        .gte('creado_en', inicioDelDiaEnAsuncion()).order('id', { ascending: true })
+        .range(MAX_RESPUESTAS_ENCUESTA_POR_DIA - 1, MAX_RESPUESTAS_ENCUESTA_POR_DIA - 1);
+      if (errorTope) throw errorTope;
+      if (tope && tope.length) {
+        return res.status(429).json({ error: 'Hoy ya se recibieron muchas respuestas. Probá mañana.' });
+      }
+      const { error } = await supabase.from('encuesta_respuestas').insert([{ encuesta_id: encuesta.id, envio, ...fila }]);
+      if (!error) return res.json({ mensaje: 'Respuesta guardada' });
+      // 23505: otro pedido con el mismo envío llegó primero; se actualiza ese
+      if (error.code !== '23505') throw error;
+      existente = await buscar();
+    }
+    if (!existente || existente.encuesta_id !== encuesta.id) {
+      return res.status(400).json({ error: 'Datos de la encuesta inválidos' });
+    }
+    const { error } = await supabase.from('encuesta_respuestas').update(fila).eq('envio', envio).eq('encuesta_id', encuesta.id);
+    if (error) throw error;
+    res.json({ mensaje: 'Respuesta guardada' });
+  } catch (error) {
+    if (faltaTabla(error)) return res.status(503).json({ error: 'Las encuestas todavía no están disponibles' });
+    manejarError(res, error);
+  }
+});
+
+async function hayTablaEncuestas() {
+  const { error } = await supabase.from('encuesta_respuestas').select('id').limit(1);
+  if (error && !faltaTabla(error)) throw error;
+  return !error;
+}
+
+// Las filas de respuestas; sin la tabla, ninguna
+async function leerRespuestasEncuesta(armarConsulta) {
+  try {
+    return await leerTodasLasFilas(armarConsulta, 200000);
+  } catch (error) {
+    if (faltaTabla(error)) return [];
+    throw error;
+  }
+}
+
+app.get('/api/superadmin/encuestas', verifyAdminToken, verifySuperAdmin, async (req, res) => {
+  try {
+    const disponible = await hayTablaEncuestas();
+    const filas = disponible ? await leerRespuestasEncuesta(() => supabase.from('encuesta_respuestas')
+      .select('encuesta_id, creado_en').order('id', { ascending: true })) : [];
+    const porEncuesta = new Map();
+    for (const f of filas) {
+      const d = porEncuesta.get(f.encuesta_id) || { total: 0, ultima: null };
+      const fecha = aIsoUtc(f.creado_en);
+      d.total++;
+      if (!d.ultima || Date.parse(fecha) > Date.parse(d.ultima)) d.ultima = fecha;
+      porEncuesta.set(f.encuesta_id, d);
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      encuestas: config.encuestas.map(e => {
+        const d = porEncuesta.get(e.id);
+        return { ...e, total_respuestas: d ? d.total : 0, ultima_respuesta: d ? d.ultima : null };
+      }),
+      disponible
+    });
+  } catch (error) {
+    manejarError(res, error);
+  }
+});
+
+// Crear (sin id en la ruta) o guardar entera una encuesta. Activarla desactiva las demás.
+async function guardarEncuesta(req, res) {
+  try {
+    const b = req.body || {};
+    // Se parte de lo que hay en la base: si no se puede leer, no se pisa nada
+    await cargarConfiguracion();
+    const anterior = req.params.id === undefined ? null : config.encuestas.find(e => e.id === req.params.id);
+    if (anterior === undefined) return res.status(404).json({ error: 'Esa encuesta no existe' });
+    if (!anterior && config.encuestas.length >= MAX_ENCUESTAS) {
+      return res.status(400).json({ error: `Puede haber hasta ${MAX_ENCUESTAS} encuestas: borrá alguna que ya no uses` });
+    }
+    let encuesta;
+    try {
+      encuesta = validarEncuesta({
+        titulo: b.titulo, intro: b.intro, gracias: b.gracias, activa: b.activa, hasta: b.hasta, lugares: b.lugares,
+        id: anterior ? anterior.id : nuevoIdEncuesta('e'),
+        creada_en: anterior ? anterior.creada_en : new Date().toISOString(),
+        preguntas: asignarIdsEncuesta(b.preguntas, anterior)
+      });
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+    if (encuesta.activa) {
+      if (encuestaVencida(encuesta)) return res.status(400).json({ error: 'No se puede activar una encuesta cuya fecha "hasta" ya pasó' });
+      if (!await hayTablaEncuestas()) {
+        return res.status(503).json({ error: 'Todavía no se pueden activar encuestas: falta aplicar migracion-encuestas.sql en la base' });
+      }
+    }
+    const otras = encuesta.activa ? config.encuestas.map(e => ({ ...e, activa: false })) : config.encuestas;
+    const lista = anterior ? otras.map(e => e.id === encuesta.id ? encuesta : e) : [...otras, encuesta];
+    await guardarFilasConfig([{ clave: 'encuestas', valor: comoTexto('encuestas', lista) }]);
+    registrarActividad(req.admin, anterior ? 'Guardó una encuesta' : 'Creó una encuesta', `${encuesta.titulo} (${encuesta.activa ? 'activa' : 'inactiva'})`);
+    res.json({ mensaje: 'Encuesta guardada', encuesta });
+  } catch (error) {
+    manejarError(res, error);
+  }
+}
+app.post('/api/superadmin/encuestas', verifyAdminToken, verifySuperAdmin, verificarCSRF, guardarEncuesta);
+app.put('/api/superadmin/encuestas/:id', verifyAdminToken, verifySuperAdmin, verificarCSRF, guardarEncuesta);
+
+app.delete('/api/superadmin/encuestas/:id', verifyAdminToken, verifySuperAdmin, verificarCSRF, async (req, res) => {
+  try {
+    if (!req.body || req.body.confirmar !== 'ELIMINAR') {
+      return res.status(400).json({ error: 'Para borrar la encuesta escribí ELIMINAR' });
+    }
+    await cargarConfiguracion();
+    const encuesta = config.encuestas.find(e => e.id === req.params.id);
+    if (!encuesta) return res.status(404).json({ error: 'Esa encuesta no existe' });
+    // Primero las respuestas: si fallan, la encuesta queda (y se puede volver a intentar)
+    const { error } = await supabase.from('encuesta_respuestas').delete().eq('encuesta_id', encuesta.id);
+    if (error && !faltaTabla(error)) throw error;
+    await guardarFilasConfig([{ clave: 'encuestas', valor: comoTexto('encuestas', config.encuestas.filter(e => e.id !== encuesta.id)) }]);
+    registrarActividad(req.admin, 'Borró una encuesta y sus respuestas', encuesta.titulo);
+    res.json({ mensaje: 'Encuesta borrada' });
+  } catch (error) {
+    manejarError(res, error);
+  }
+});
+
+// La encuesta y sus respuestas entre ?desde y ?hasta (días de Paraguay, inclusive). null si ya
+// respondió con un error.
+async function encuestaConRespuestas(req, res) {
+  const encuesta = config.encuestas.find(e => e.id === req.params.id);
+  if (!encuesta) { res.status(404).json({ error: 'Esa encuesta no existe' }); return null; }
+  const { desde, hasta } = req.query;
+  if ([desde, hasta].some(f => f !== undefined && f !== '' && !esFechaValida(f)) || (desde && hasta && desde > hasta)) {
+    res.status(400).json({ error: 'El período elegido no es válido' });
+    return null;
+  }
+  let finDelPeriodo = null;
+  if (hasta) {
+    const siguiente = new Date(hasta + 'T00:00:00Z');
+    siguiente.setUTCDate(siguiente.getUTCDate() + 1);
+    finDelPeriodo = medianocheEnAsuncion(siguiente.toISOString().slice(0, 10));
+  }
+  const filas = await leerRespuestasEncuesta(() => {
+    let q = supabase.from('encuesta_respuestas').select('id, lugar, respuestas, textos, creado_en').eq('encuesta_id', encuesta.id);
+    if (desde) q = q.gte('creado_en', medianocheEnAsuncion(desde));
+    if (finDelPeriodo) q = q.lt('creado_en', finDelPeriodo);
+    return q.order('creado_en', { ascending: true }).order('id', { ascending: true });
+  });
+  return { encuesta, filas };
+}
+
+// Lo que una fila respondió a una pregunta, según cómo es la pregunta hoy (null si nada)
+function valorRespondido(fila, p) {
+  const origen = (p.tipo === 'texto' ? fila.textos : fila.respuestas) || {};
+  if (!Object.hasOwn(origen, p.id)) return null;
+  const v = origen[p.id];
+  if (p.tipo === 'estrellas') return Number.isInteger(v) && v >= 1 && v <= 5 ? v : null;
+  if (p.tipo === 'texto') return typeof v === 'string' && v ? v : null;
+  const elegidas = [].concat(v);
+  const existentes = p.opciones.filter(o => elegidas.includes(o.id));
+  return existentes.length ? existentes : null;
+}
+
+function resumirPregunta(p, filas) {
+  const respondidas = filas.map(f => ({ fila: f, v: valorRespondido(f, p) })).filter(x => x.v !== null);
+  const base = { id: p.id, tipo: p.tipo, texto: p.texto, respondieron: respondidas.length };
+  if (p.tipo === 'estrellas') {
+    const distribucion = [1, 2, 3, 4, 5].map(n => respondidas.filter(x => x.v === n).length);
+    const suma = respondidas.reduce((s, x) => s + x.v, 0);
+    return { ...base, promedio: respondidas.length ? Math.round(suma * 10 / respondidas.length) / 10 : null, distribucion };
+  }
+  if (p.tipo === 'texto') {
+    // Las filas vienen de la más vieja a la más nueva
+    return { ...base, comentarios: respondidas.slice(-MAX_COMENTARIOS_ENCUESTA).reverse().map(x => ({ fecha: aIsoUtc(x.fila.creado_en), texto: x.v })) };
+  }
+  return { ...base, opciones: p.opciones.map(o => ({ id: o.id, texto: o.texto, cantidad: respondidas.filter(x => x.v.some(e => e.id === o.id)).length })) };
+}
+
+app.get('/api/superadmin/encuestas/:id/resultados', verifyAdminToken, verifySuperAdmin, async (req, res) => {
+  try {
+    const datos = await encuestaConRespuestas(req, res);
+    if (!datos) return;
+    const { encuesta, filas } = datos;
+    const por_lugar = Object.fromEntries(Object.keys(LUGARES_ENCUESTA).map(l => [l, filas.filter(f => f.lugar === l).length]));
+    const meses = new Map();
+    for (const f of filas) {
+      const mes = new Date(aIsoUtc(f.creado_en)).toLocaleDateString('en-CA', { timeZone: 'America/Asuncion' }).slice(0, 7);
+      meses.set(mes, (meses.get(mes) || 0) + 1);
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      total: filas.length,
+      por_lugar,
+      por_mes: [...meses].sort().map(([mes, cantidad]) => ({ mes, cantidad })),
+      preguntas: encuesta.preguntas.map(p => resumirPregunta(p, filas))
+    });
+  } catch (error) {
+    manejarError(res, error);
+  }
+});
+
+app.get('/api/superadmin/encuestas/:id/csv', verifyAdminToken, verifySuperAdmin, async (req, res) => {
+  try {
+    const datos = await encuestaConRespuestas(req, res);
+    if (!datos) return;
+    const { encuesta, filas } = datos;
+    const lineas = [['Fecha', 'Dónde', ...encuesta.preguntas.map(p => p.texto)].map(celdaCsv).join(';')];
+    for (const f of filas) {
+      lineas.push([
+        fechaHoraAsuncionTexto(new Date(aIsoUtc(f.creado_en))),
+        LUGARES_ENCUESTA[f.lugar] || f.lugar,
+        ...encuesta.preguntas.map(p => {
+          const v = valorRespondido(f, p);
+          return Array.isArray(v) ? v.map(o => o.texto).join(', ') : v;
+        })
+      ].map(celdaCsv).join(';'));
+    }
+    registrarActividad(req.admin, 'Descargó las respuestas de una encuesta', encuesta.titulo);
+    res.set('Cache-Control', 'no-store');
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="encuesta-${encuesta.id}-${hoyEnAsuncion().toISOString().slice(0, 10)}.csv"`);
+    res.send('\uFEFF' + lineas.join('\r\n') + '\r\n');
+  } catch (error) {
+    manejarError(res, error);
+  }
+});
+
 // ===== DATOS DE UNA PERSONA (Política de Privacidad, art. 11) =====
 // Para responder pedidos de acceso o de borrado: busca por correo o por celular todo lo que hay
 // de una persona (sus reservas, las reservas donde figura como acompañante y la lista de espera)
@@ -6276,6 +6712,8 @@ async function limpiarListaEspera() {
 //   acompañantes y el motivo de cancelación, y el motivo del Altillo (texto libre). Queda solo lo
 //   estadístico (espacio, fecha, horario, estado, motivo del Frente, que es de una lista fija).
 // - Reportes de problemas de hace más de 6 meses: se borran.
+// - Respuestas de encuestas de hace más de 6 meses: se borran los textos libres; quedan las
+//   estrellas y las opciones elegidas (anónimas), para la estadística.
 // Se revisa una vez por día. Si se cambia este plazo, cambiar también privacidad.html.
 const MESES_CONSERVACION = 6;
 const NOMBRE_ANONIMIZADO = '(datos eliminados)';
@@ -6315,6 +6753,10 @@ async function aplicarPlazosDeConservacion() {
   const { error: e5 } = await supabase.from('registro_actividad').delete()
     .eq('accion', ACCION_LOGIN_FALLIDO).lt('creado_en', new Date(Date.now() - 30 * 86400000).toISOString());
   if (e5) throw e5;
+  // Sin la tabla (o si falla) se avisa y se sigue: no frena lo demás
+  const { error: errorEncuestas } = await supabase.from('encuesta_respuestas').update({ textos: {} })
+    .lt('creado_en', medianocheEnAsuncion(fechaLimite)).neq('textos', '{}');
+  if (errorEncuestas) console.warn('⚠️ No se pudieron borrar los textos viejos de las encuestas:', errorEncuestas.message || errorEncuestas.code);
 
   const anonimizadas = (frente || []).length + (altillo || []).length;
   if (anonimizadas || (reportes || []).length) {
@@ -6377,14 +6819,22 @@ async function armarCsvReservas() {
 // No lleva la contraseña de los admins ni la cola de correos.
 const TABLAS_COPIA = [
   ['espacios', 'id'], ['meses_habilitados', 'id'], ['configuracion', 'clave'], ['reservas', 'id'],
-  ['bloqueos', 'id'], ['lista_espera', 'id'], ['reportes_errores', 'id'], ['registro_actividad', 'id']
+  ['bloqueos', 'id'], ['lista_espera', 'id'], ['reportes_errores', 'id'], ['registro_actividad', 'id'],
+  ['encuesta_respuestas', 'id']
 ];
 const CLAVES_FUERA_DE_LA_COPIA = ['admin_password_hash', 'login_redes_conocidas', 'usuarios_panel'];
 
 async function armarCopiaCompleta() {
   const tablas = {};
   for (const [tabla, orden] of TABLAS_COPIA) {
-    const filas = await leerTodasLasFilas(() => supabase.from(tabla).select('*').order(orden, { ascending: true }), 200000);
+    let filas;
+    try {
+      filas = await leerTodasLasFilas(() => supabase.from(tabla).select('*').order(orden, { ascending: true }), 200000);
+    } catch (error) {
+      // Antes de aplicar migracion-encuestas.sql la tabla no existe: la copia sale igual
+      if (tabla !== 'encuesta_respuestas' || !faltaTabla(error)) throw error;
+      filas = [];
+    }
     tablas[tabla] = tabla === 'configuracion' ? filas.filter(f => !CLAVES_FUERA_DE_LA_COPIA.includes(f.clave)) : filas;
   }
   return { formato: 'copia-ceq-reservas', version: 1, creada_en: new Date().toISOString(), tablas };

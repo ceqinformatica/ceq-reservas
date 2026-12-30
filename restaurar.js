@@ -26,7 +26,8 @@ const TABLAS = [
   ['bloqueos', 'id', false],
   ['lista_espera', 'id', false],
   ['reportes_errores', 'id', false],
-  ['registro_actividad', 'id', false]
+  ['registro_actividad', 'id', false],
+  ['encuesta_respuestas', 'id', false]
 ];
 // Columnas que no se cargan: las que calcula la base sola, y las que se borraron de la estructura
 // (las copias de antes del 23/10/2026 todavía traen codigo_cancelacion, siempre vacía)
