@@ -228,7 +228,7 @@ const REGLAS_SIEMPRE = {
   await hasta(() => delCorreo('ceq.informatica@gmail.com').filter(c => c.subject.startsWith('[PRUEBA]')).length >= 2);
   const pruebaTexto = delCorreo('ceq.informatica@gmail.com').filter(c => c.subject.startsWith('[PRUEBA]'))[1];
   anotar('Prueba del aviso de la lista de espera: solo texto, con el saludo y el enlace', r.status === 200 && pruebaTexto && !pruebaTexto.htmlContent &&
-    pruebaTexto.textContent.startsWith('Hola, Ana:') && pruebaTexto.textContent.includes('https://reservas.ceq-una.com/?fecha=') && /^\[PRUEBA\] Se liberó un lugar en el Frente: \S+ \d\d\/\d\d, Desayuno$/.test(pruebaTexto.subject),
+    pruebaTexto.textContent.startsWith('Hola, Ana:') && pruebaTexto.textContent.includes('https://ceq-una.com/reservas/?fecha=') && /^\[PRUEBA\] Se liberó un lugar en el Frente: \S+ \d\d\/\d\d, Desayuno$/.test(pruebaTexto.subject),
     pruebaTexto && `${pruebaTexto.subject} | ${pruebaTexto.textContent && pruebaTexto.textContent.slice(0, 80)}`);
   // ===== Vista previa: el correo tal cual sale, sin mandar nada =====
   const antesVista = correos().length;

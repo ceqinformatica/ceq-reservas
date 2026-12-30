@@ -69,7 +69,7 @@ const anotar = (nombre, ok, detalle = '') => resultados.push({ nombre, ok, detal
   anotar('HEAD /api/health (como UptimeRobot) responde 200', r.status === 200, String(r.status));
 
   // 2. Reporte normal -> se guarda y llega el aviso al moderador, con el contenido escapado
-  r = await reportar({ mensaje: 'No carga el calendario\n<script>alert(1)</script>', url: 'https://reservas.ceq-una.com/', navegador: 'Mozilla/5.0 <b>Prueba</b>' }, '203.0.113.1');
+  r = await reportar({ mensaje: 'No carga el calendario\n<script>alert(1)</script>', url: 'https://ceq-una.com/reservas/', navegador: 'Mozilla/5.0 <b>Prueba</b>' }, '203.0.113.1');
   j = await r.json();
   // Se espera hasta que llegue el aviso (máx. 5 s): el correo sale después de responder
   for (let i = 0; i < 50 && leerEmails().length === 0; i++) await esperar(100);
@@ -82,10 +82,10 @@ const anotar = (nombre, ok, detalle = '') => resultados.push({ nombre, ok, detal
   anotar('El asunto lleva el número del reporte (#77)', aviso && aviso.subject.includes('#77'), aviso && aviso.subject);
   anotar('El mensaje del usuario va escapado (no ejecuta HTML)', aviso && aviso.htmlContent.includes('&lt;script&gt;') && !aviso.htmlContent.includes('<script>') && aviso.htmlContent.includes('&lt;b&gt;Prueba'));
   anotar('Los saltos de línea se muestran', aviso && aviso.htmlContent.includes('No carga el calendario<br>&lt;script'));
-  anotar('Incluye el enlace al panel de administración', aviso && aviso.htmlContent.includes('https://reservas.ceq-una.com/admin.html'));
+  anotar('Incluye el enlace al panel de administración', aviso && aviso.htmlContent.includes('https://ceq-una.com/reservas/admin.html'));
 
   // 3. Reporte inválido -> 400 y sin aviso
-  r = await reportar({ url: 'https://reservas.ceq-una.com/' }, '203.0.113.2');
+  r = await reportar({ url: 'https://ceq-una.com/reservas/' }, '203.0.113.2');
   await esperar(200);
   anotar('Reporte sin mensaje: 400 y sin aviso', r.status === 400 && leerEmails().length === 1, String(r.status));
   r = await reportar({ mensaje: 'hola', url: 'javascript:alert(1)' }, '203.0.113.2');
@@ -140,6 +140,13 @@ const anotar = (nombre, ok, detalle = '') => resultados.push({ nombre, ok, detal
   for (const ruta of ['/api/espacios', '/api/reservas', '/api/bloqueos', '/api/meses-habilitados']) {
     r = await fetch(API + ruta);
     anotar(`GET ${ruta} responde 200`, r.status === 200, String(r.status));
+  }
+
+  // 9. CORS: la página nueva y la dirección vieja pueden usar la API; cualquier otro sitio no
+  for (const [origen, permitido] of [['https://ceq-una.com', true], ['https://reservas.ceq-una.com', true], ['https://otro.example', false], ['https://ceq-una.com.otro.example', false], ['https://www.ceq-una.com', false]]) {
+    r = await fetch(API + '/api/espacios', { method: 'OPTIONS', headers: { origin: origen, 'access-control-request-method': 'POST' } });
+    const dado = r.headers.get('access-control-allow-origin'), conCookies = r.headers.get('access-control-allow-credentials');
+    anotar(`CORS: ${origen} ${permitido ? 'puede' : 'no puede'} usar la API`, permitido ? dado === origen && conCookies === 'true' : dado === null, String(dado));
   }
 
   hijo.kill();

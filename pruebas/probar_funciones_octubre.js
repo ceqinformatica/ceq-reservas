@@ -270,7 +270,7 @@ const actividad = () => db.registro_actividad.map(a => `${a.rol}|${a.accion}|${a
     avisoAna && avisoAna.subject === 'Se liberó un lugar en el Frente: viernes 20/11, Desayuno' && !/[\u{1F300}-\u{1FAFF}]/u.test(avisoAna.subject) && avisoAna.htmlContent === undefined, avisoAna && avisoAna.subject);
   anotar('El aviso saluda por el nombre, dice día y horario, trae el enlace directo y el mes de la inscripción',
     avisoAna && avisoAna.textContent.startsWith('Hola, Ana:') && avisoAna.textContent.includes('Día: viernes 20/11/2026') && avisoAna.textContent.includes('Desayuno') &&
-    avisoAna.textContent.includes('https://reservas.ceq-una.com/?fecha=2026-11-20&espacio=3') && avisoAna.textContent.includes('para noviembre de 2026'), avisoAna && avisoAna.textContent);
+    avisoAna.textContent.includes('https://ceq-una.com/reservas/?fecha=2026-11-20&espacio=3') && avisoAna.textContent.includes('para noviembre de 2026'), avisoAna && avisoAna.textContent);
   anotar('Quedan marcadas como avisadas; la del Altillo y la de diciembre siguen pendientes',
     db.lista_espera.filter(f => f.espacio_id === 3 && f.mes === '2026-11').every(f => f.avisado_en) && db.lista_espera.find(f => f.email === 'espera3@example.com').avisado_en === null &&
     db.lista_espera.find(f => f.id === 949).avisado_en === null);

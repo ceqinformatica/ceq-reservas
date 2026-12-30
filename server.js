@@ -130,6 +130,9 @@ const EMAIL_MODERADOR = process.env.EMAIL_MODERADOR || 'ceq.informatica@gmail.co
 // Secretaría responde desde esa misma dirección. EMAIL_MODERADOR sigue siendo a quién le llegan
 // los avisos internos.
 const CORREO_CONTACTO = 'reservas@ceq-una.com';
+// Dirección pública de las páginas, para todos los enlaces (correos, calendario). Sin barra al final.
+// La muestra el Worker de la web del CEQ (repo ceq-web); las páginas siguen publicadas en Vercel.
+const URL_PAGINA = 'https://ceq-una.com/reservas';
 // Email específico para avisos del espacio Frente (si no se configura, usa el general)
 const EMAIL_MODERADOR_FRENTE = process.env.EMAIL_MODERADOR_FRENTE || EMAIL_MODERADOR;
 
@@ -661,7 +664,7 @@ function correoDeReserva(clave, r, extra = {}) {
   const enlace = () => enlaceCancelacion(r.id, extra.codigo ? hashCodigo(extra.codigo) : r.codigo_cancelacion_hash);
   // (se arma solo en los correos que lo llevan: los avisos y cancelaciones no tienen enlace)
   const cancelar = () => extra.codigo
-    ? `<p>Si necesitas cancelar, usa tu código en: <a href="https://reservas.ceq-una.com/cancelar.html">Cancelar Reserva</a>, o directamente este enlace: <a href="${enlace()}">Cancelar mi reserva</a></p>`
+    ? `<p>Si necesitas cancelar, usa tu código en: <a href="${URL_PAGINA}/cancelar.html">Cancelar Reserva</a>, o directamente este enlace: <a href="${enlace()}">Cancelar mi reserva</a></p>`
     : `<p>Si necesitás cancelar, usá directamente este enlace: <a href="${enlace()}">Cancelar mi reserva</a></p>`;
   let cuerpo;
   switch (clave) {
@@ -1260,9 +1263,10 @@ app.use(helmet({
 // CORS configurado correctamente
 app.use(cors({
   // AUD-16: las direcciones locales (para probar en una computadora) solo fuera de producción
+  // La página se ve en ceq-una.com/reservas. La dirección vieja sigue aceptada por las pestañas que quedaron abiertas.
   origin: process.env.NODE_ENV === 'production'
-    ? ['https://reservas.ceq-una.com']
-    : ['https://reservas.ceq-una.com', 'http://localhost:3000', 'http://localhost:5173'],
+    ? ['https://ceq-una.com', 'https://reservas.ceq-una.com']
+    : ['https://ceq-una.com', 'https://reservas.ceq-una.com', 'http://localhost:3000', 'http://localhost:5173'],
   credentials: true,
   methods: ['GET', 'POST', 'DELETE', 'PUT'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token'],
@@ -1577,7 +1581,7 @@ function enlaceGoogleCalendar(espacioId, fecha, horaInicioHHMM, horaFinHHMM) {
     text: `Reserva del ${getEspacioNombre(espacioId)} - CEQ`,
     dates: `${dia}T${horaInicioHHMM.replace(':', '')}00/${dia}T${horaFinHHMM.replace(':', '')}00`,
     ctz: 'America/Asuncion',
-    details: `Horario: ${descripcionHorario(espacioId, horaInicioHHMM, horaFinHHMM)}\nPara cancelar, usá el código de tu email de confirmación en https://reservas.ceq-una.com/cancelar.html`,
+    details: `Horario: ${descripcionHorario(espacioId, horaInicioHHMM, horaFinHHMM)}\nPara cancelar, usá el código de tu email de confirmación en ${URL_PAGINA}/cancelar.html`,
     location: 'Centro de Estudiantes de Química - Facultad de Ciencias Químicas (UNA)'
   });
   return 'https://calendar.google.com/calendar/render?' + params.toString();
@@ -1617,7 +1621,7 @@ function tokenCancelacionValido(reserva, token) {
 
 function enlaceCancelacion(reservaId, codigoHash) {
   if (!codigoHash) console.warn(`⚠️ Enlace para cancelar la reserva #${reservaId} sin el código cifrado: no va a servir`);
-  return `https://reservas.ceq-una.com/cancelar.html?r=${Number(reservaId)}&t=${tokenCancelacion(reservaId, codigoHash)}`;
+  return `${URL_PAGINA}/cancelar.html?r=${Number(reservaId)}&t=${tokenCancelacion(reservaId, codigoHash)}`;
 }
 
 // "jueves 16/10/2026" para los correos
@@ -2031,7 +2035,7 @@ function borrarCookieSesionVieja(res) {
 }
 
 // Borra las cookies de sesión: el token (solo de la API), la vieja y la del CSRF. La del CSRF
-// sigue en .ceq-una.com porque el panel (reservas.ceq-una.com) tiene que poder leerla.
+// sigue en .ceq-una.com porque el panel (ceq-una.com/reservas) tiene que poder leerla.
 function borrarCookiesSesion(res) {
   res.clearCookie('admin_token', { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });
   borrarCookieSesionVieja(res);
@@ -2987,7 +2991,7 @@ function tokenBajaListaEspera(espacioId, email) {
 }
 function enlaceBajaListaEspera(espacioId, email) {
   const q = new URLSearchParams({ s: String(Number(espacioId)), e: String(email).toLowerCase(), t: tokenBajaListaEspera(espacioId, email) });
-  return `https://reservas.ceq-una.com/lista-espera.html?${q}`;
+  return `${URL_PAGINA}/lista-espera.html?${q}`;
 }
 
 app.post('/api/lista-espera/baja', cancelarLimiter, async (req, res) => {
@@ -3050,7 +3054,7 @@ async function avisarListaEspera(reserva) {
 
     const espacio = getEspacioNombre(reserva.espacio_id);
     const horario = descripcionHorario(reserva.espacio_id, inicio, fin);
-    const enlace = `https://reservas.ceq-una.com/?fecha=${reserva.fecha}&espacio=${Number(reserva.espacio_id)}`;
+    const enlace = `${URL_PAGINA}/?fecha=${reserva.fecha}&espacio=${Number(reserva.espacio_id)}`;
     // Ya no hace falta contar acá: se tomaron como máximo las que quedaban para hoy, y las marcadas
     // como avisadas son las que cuentan para el tope
     for (let i = 0; i < tomadas.length; i++) {
@@ -3142,7 +3146,7 @@ app.post('/api/reportes', reportesLimiter, async (req, res) => {
             <li><strong>Página:</strong> ${escapeHtml(url) || 'No informada'}</li>
             <li><strong>Navegador:</strong> ${escapeHtml(navegador) || 'No informado'}</li>
           </ul>
-          <p>Podés verlo y marcarlo como leído en el <a href="https://reservas.ceq-una.com/admin.html">panel de administración</a>, pestaña Reportes.</p>
+          <p>Podés verlo y marcarlo como leído en el <a href="${URL_PAGINA}/admin.html">panel de administración</a>, pestaña Reportes.</p>
         `
       });
     }
@@ -5104,8 +5108,8 @@ function correoDeEjemplo(b) {
     const c = correoListaEspera(clave, {
       saludo: saludoCorreo(r.nombre_solicitante), espacio: getEspacioNombre(espacioId), mes: nombreDelMes(mes),
       dia: diaLargo, dia_corto: diaLargo.replace(/\/\d{4}$/, ''), horario: descripcionHorario(espacioId, r.hora_inicio, r.hora_fin), turno,
-      enlace_quitar: 'https://reservas.ceq-una.com/lista-espera.html?… (enlace de ejemplo)',
-      enlace_reservar: `https://reservas.ceq-una.com/?fecha=${r.fecha}&espacio=${espacioId}`
+      enlace_quitar: `${URL_PAGINA}/lista-espera.html?… (enlace de ejemplo)`,
+      enlace_reservar: `${URL_PAGINA}/?fecha=${r.fecha}&espacio=${espacioId}`
     });
     return { subject: c.asunto, text: c.texto };
   } finally {

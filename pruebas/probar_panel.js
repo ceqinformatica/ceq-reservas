@@ -90,7 +90,7 @@ async function pedir(metodo, ruta, cuerpo, { admin = false } = {}) {
   let r = await pedir('POST', '/api/lista-espera', { espacio_id: 3, email: 'Espera@Example.com', nombre: 'Elena Espera', mes: '2026-11' });
   await hasta(() => correos().some(c => c.subject.startsWith('Tu inscripción en la lista de espera')));
   const conf = correos().find(c => c.subject === 'Tu inscripción en la lista de espera del Frente (noviembre de 2026)');
-  const enlace = conf && (conf.textContent.match(/https:\/\/reservas\.ceq-una\.com\/lista-espera\.html\?\S+/) || [])[0];
+  const enlace = conf && (conf.textContent.match(/https:\/\/ceq-una\.com\/reservas\/lista-espera\.html\?\S+/) || [])[0];
   anotar('Al anotarse llega una confirmación', r.status === 201 && !!conf, `${r.status} ${correos().map(c => c.subject).join(' | ')}`);
   anotar('La confirmación es solo texto (sin HTML) y trae el enlace para salir', conf && conf.htmlContent === undefined && !!enlace, conf && conf.textContent);
   const q = enlace ? new URL(enlace).searchParams : new URLSearchParams();

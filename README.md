@@ -2,9 +2,9 @@
 
 Sistema con el que los estudiantes reservan los espacios del Centro de Estudiantes de Química (CEQ-UNA).
 
-- **Página pública:** https://reservas.ceq-una.com
-- **Cancelar una reserva:** https://reservas.ceq-una.com/cancelar.html
-- **Panel de administración:** https://reservas.ceq-una.com/admin.html
+- **Página pública:** https://ceq-una.com/reservas/
+- **Cancelar una reserva:** https://ceq-una.com/reservas/cancelar.html
+- **Panel de administración:** https://ceq-una.com/reservas/admin.html
 
 Este manual es para quien tenga que mantener el sistema. No hace falta saber programar para las tareas del día a día (secciones 5 a 8); las demás explican cómo está armado por si hay que cambiar algo.
 
@@ -23,13 +23,19 @@ Planilla de Google Sheets ──> pide las reservas al servidor cada hora
 
 | Parte | Dónde está | Qué hace |
 |---|---|---|
-| Páginas (`index.html`, `cancelar.html`, `admin.html`) | Repo [`ceq-reservas-frontend`](https://github.com/ceqinformatica/ceq-reservas-frontend), publicado en **Vercel** como `reservas.ceq-una.com` | Lo que ve la gente. No guardan nada: todo lo piden al servidor. |
+| Páginas (`index.html`, `cancelar.html`, `admin.html`) | Repo [`ceq-reservas-frontend`](https://github.com/ceqinformatica/ceq-reservas-frontend), publicado en **Vercel** y visible en `ceq-una.com/reservas` | Lo que ve la gente. No guardan nada: todo lo piden al servidor. |
 | Servidor (`server.js`) | Este repo, publicado en **Render** (servicio `ceq-reservas`, plan gratuito, Node.js 24) como `api.ceq-una.com` | Valida y guarda las reservas, manda los correos y atiende el panel. |
 | Base de datos | **Supabase** (proyecto `reservas-ceq`, PostgreSQL 17, plan gratuito) | Guarda reservas, bloqueos, meses habilitados, reportes, qué espacios están abiertos y el registro de actividad del panel. Su estructura está en [`esquema-base-de-datos.sql`](esquema-base-de-datos.sql). |
 | Correos | **Brevo**, remitente `reservas@ceq-una.com` | Confirmaciones, cancelaciones y avisos a los moderadores. |
 | Monitoreo | **UptimeRobot**, cuenta `ceq.informatica@gmail.com` | Consulta `https://api.ceq-una.com/api/health` cada 5 minutos y avisa por correo si el sistema se cae. Además mantiene despiertos al servidor y a la base. |
 | Planilla | **Google Sheets**, cuenta `ceq.informatica@gmail.com`, con el script [`sincronizar-reservas.gs`](sincronizar-reservas.gs) | Copia de todas las reservas que se actualiza sola cada hora, con resumen y una copia fija por mes (sección 5). |
 | Dominio | `ceq-una.com` registrado en **Hosting PY**, DNS administrado en **Cloudflare** | Los registros `reservas` (Vercel) y `api` (Render) **no se tocan**. |
+
+**La dirección de las páginas** (`ceq-una.com/reservas`):
+
+- `ceq-una.com` es la web del CEQ, un Worker de Cloudflare (repo [`ceq-web`](https://github.com/ceqinformatica/ceq-web)). Todo lo que empieza con `/reservas/` lo pide a las páginas publicadas en Vercel (`ceq-reservas-frontend-pink.vercel.app`) y lo devuelve. La API sigue en `api.ceq-una.com`.
+- La dirección vieja, `reservas.ceq-una.com`, redirige a la nueva (`vercel.json` del repo de las páginas), así los enlaces de los correos ya enviados siguen andando. Su registro DNS no se toca.
+- **Ojo:** si se cambia el dominio `vercel.app` de las páginas, hay que cambiarlo también en `servidor/worker.js` de `ceq-web`; si no, Reservas deja de verse.
 
 ## 2. Accesos
 
@@ -181,7 +187,7 @@ El espacio nuevo queda **sin publicar** salvo que se marque "Publicado" al crear
 
 **Detector de abusos** (Avanzado → Personas → Detector de abusos). El límite por persona se controla por correo o por celular, sin verificar ninguno. El detector junta las reservas de un **período** que parecen de una misma persona con datos distintos (mismo celular con varios correos, mismo correo con varios celulares, mismo nombre con todo distinto, o la misma conexión con 3 o más personas) y marca las que, juntas, pasan el límite del mes. No bloquea ni cancela nada. El período se elige con "Desde" y "Hasta" (o los atajos: últimos 30 días, últimos 90 días, este mes, este semestre) y se aplica a la **fecha de la reserva**; con las dos fechas vacías se revisan los últimos 90 días y lo ya reservado para más adelante; como máximo, un año por búsqueda (`GET /api/superadmin/abusos?desde=AAAA-MM-DD&hasta=AAAA-MM-DD`). El resumen dice qué período se revisó y cuántas reservas. Las reservas de más de 6 meses ya están anonimizadas (sin nombre, contacto ni huella de red), así que en ellas no se detecta nada: el panel lo avisa. La señal de "misma conexión" necesita la migración `migracion-huella-red.sql`: guarda una huella cifrada de la red (no la dirección IP), que se borra a los 6 meses.
 
-**Modo pantalla**: `https://reservas.ceq-una.com/pantalla.html` muestra las reservas de hoy en grande, para un monitor. No pide contraseña (muestra lo mismo que el calendario público) y se actualiza sola cada minuto. Con `?espacio=3` muestra un solo espacio. Tiene los mismos colores y la misma tipografía que la página de reservas (fondo celeste, tarjetas claras, letras azul marino): las variables de color de `pantalla.html` son una copia de las de `index.html`, así que si se cambia un color allá hay que copiarlo acá.
+**Modo pantalla**: `https://ceq-una.com/reservas/pantalla.html` muestra las reservas de hoy en grande, para un monitor. No pide contraseña (muestra lo mismo que el calendario público) y se actualiza sola cada minuto. Con `?espacio=3` muestra un solo espacio. Tiene los mismos colores y la misma tipografía que la página de reservas (fondo celeste, tarjetas claras, letras azul marino): las variables de color de `pantalla.html` son una copia de las de `index.html`, así que si se cambia un color allá hay que copiarlo acá.
 
 **Informe para la Comisión** (Avanzado → Informes → Estadísticas e informe → "Armar el informe"). Abre en otra pestaña un informe para imprimir o guardar como PDF: reservas por espacio y por mes, cancelaciones, asistencia, horarios y motivos más pedidos, reportes, correos que no salieron y actividad del panel, sin nombres ni contactos. Sin fechas, toma el semestre en curso.
 
@@ -269,7 +275,7 @@ Para volver a cerrarlo: desmarcar la casilla, escribir el aviso que tiene que ve
 1. Abrí `https://api.ceq-una.com/api/health`.
    - `{"status":"error","db":"error"}` → problema en **Supabase**. Entrá al panel de Supabase: si el proyecto está pausado, tocá **Restore**.
    - No responde → problema en **Render**. Mirá **Events** (¿falló un deploy?) y **Logs**. Si el problema empezó con un deploy, hacé **Rollback**.
-   - Responde bien pero la página no carga → problema en **Vercel**.
+   - Responde bien pero la página no carga → problema en **Vercel**, o en el Worker de **Cloudflare** (`ceq-web`) que la muestra: si `https://ceq-reservas-frontend-pink.vercel.app` abre y `https://ceq-una.com/reservas/` no, es el Worker.
 2. **"No se pudo conectar con el servidor" o error 429 en la página:** en Render → Logs, buscá `429 rate limit`. Si las IP que aparecen empiezan con `10.`, Render dejó de mandar la IP real del visitante: revisar `obtenerIpCliente()` en `server.js`.
 3. **No llegan los correos:** en Render → Logs, buscá `enviar email`, y en el panel de Brevo revisá el registro de envíos y el límite diario.
 

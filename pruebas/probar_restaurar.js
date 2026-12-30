@@ -58,7 +58,7 @@ const db = {
   ],
   bloqueos: [{ id: 30, espacio_id: 3, fecha: '2026-11-27', hora_inicio: '00:00:00', hora_fin: '23:59:00', motivo: 'Feriado', created_at: '2026-11-01T00:00:00', lote: 'abc' }],
   lista_espera: [{ id: 40, espacio_id: 3, email: 'espera@example.com', nombre: 'Lola Espera', mes: '2026-11', creado_en: '2026-11-12T10:00:00+00:00', avisado_en: null }],
-  reportes_errores: [{ id: 50, mensaje: 'No carga\nel calendario', url: 'https://reservas.ceq-una.com/', navegador: 'Mozilla', leido: false, created_at: '2026-11-13T10:00:00', estado: 'nuevo', nota: null }],
+  reportes_errores: [{ id: 50, mensaje: 'No carga\nel calendario', url: 'https://ceq-una.com/reservas/', navegador: 'Mozilla', leido: false, created_at: '2026-11-13T10:00:00', estado: 'nuevo', nota: null }],
   registro_actividad: [{ id: 60, creado_en: '2026-11-14T10:00:00+00:00', rol: 'admin', accion: 'Canceló una reserva', detalle: '#151' }],
   correos_pendientes: [{ id: 70, destinatarios: ['x@example.com'], asunto: 'Pendiente con código', html: 'Código: ABC', texto: null, responder_a: null, estado: 'pendiente', intentos: 0,
     proximo_intento: '2030-01-01T00:00:00+00:00', reclamado_hasta: null, ultimo_error: null, creado_en: '2026-11-15T10:00:00+00:00', enviado_en: null }]
