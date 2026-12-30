@@ -188,6 +188,7 @@ El espacio nuevo queda **sin publicar** salvo que se marque "Publicado" al crear
 ### Correos automáticos y lista de espera
 
 - **Recordatorio (por defecto, 2 días antes):** a partir de las 08:00 de ese día llega un correo con un botón **Cancelar mi reserva** (no hace falta el código). Si ese día es el último para cancelar gratis (en el Frente, con las reglas de siempre), lo dice. Cuántos días antes, o si se manda, se cambia por espacio en Avanzado → Espacios → la tarjeta del espacio → "7. Reglas". No se manda a las reservas de prioridad ni a las hechas en las últimas 12 horas.
+- **Si se corta la conexión al reservar:** cuando la reserva se guardó pero la respuesta no llegó y la persona vuelve a intentar en los 30 minutos siguientes, con el mismo correo y celular, la página le dice que ya quedó hecha a su nombre (no crea otra ni reenvía el correo).
 - **Enlace para cancelar:** el correo de confirmación y el recordatorio traen un enlace firmado que cancela esa reserva (con las mismas reglas que el código). Si se cambia `JWT_SECRET`, los enlaces viejos dejan de andar; el código sigue sirviendo.
 - **"Quedan X turnos libres":** arriba del calendario se ve cuántos turnos (Frente) u horas (Altillo) quedan en el mes que se está mirando, desde hoy y en días hábiles. Con pocos lugares se resalta; con ninguno se muestra la lista de espera.
 - **Lista de espera (por mes):** cuando en un mes habilitado ya no queda ningún lugar libre en un espacio, la página muestra "Ya no hay lugares en (mes)" y la persona puede anotarse con su nombre y su correo para ese mes (se habilita un solo mes a la vez, así que no hace falta elegirlo). Si después alguien cancela una reserva de ese espacio **y de ese mes** (con código, con enlace o desde el panel), se avisa a todos los anotados para ese mes a la vez, saludándolos por el nombre, con el día y turno que se liberó y un enlace directo; el lugar es de quien reserve primero. Cada inscripción se avisa una sola vez (para otro aviso hay que volver a anotarse); hay un máximo de 60 avisos por día, y las inscripciones sin avisar se borran a los 60 días.
@@ -331,13 +332,12 @@ Si se cambia la estructura en Supabase, actualizar también ese archivo.
 
 ## 12. Pendientes conocidos
 
-De la auditoría del 23/10/2026 (AUD-01 a AUD-18) están resueltas las tres tandas. Queda, de AUD-18, lo que la propia auditoría recomienda no hacer de golpe: juntar en una sola función la validación de horarios y de superposición (hoy está repetida en varios lugares de `server.js`) y dejar de escribir a mano los números de los espacios (3 y 1). Conviene hacerlo de a poco, cuando se toque cada parte, y es lo que haría falta para poder crear espacios nuevos desde el panel.
+De la auditoría del 23/10/2026 (AUD-01 a AUD-18) están resueltas las tres tandas. Queda, de AUD-18, lo que la propia auditoría recomienda no hacer de golpe: juntar en una sola función la validación de horarios y de superposición (hoy está repetida en varios lugares de `server.js`) y dejar de escribir a mano los números de los espacios (3 y 1). Conviene hacerlo de a poco, cuando se toque cada parte.
 
 De la auditoría técnica del 24/07/2026 (la respuesta completa está en el Apéndice 1 del 6° informe de la Secretaría de Informática). Ninguno es un riesgo inmediato:
 
 - Separar el JavaScript de las páginas y activar la política de seguridad CSP (SEC-004, ARCH-001).
-- Que los códigos de cancelación venzan (SEC-005) y poder cerrar una sesión puntual del panel (AUTH-002; hoy se cierran todas juntas desde Avanzado → Contraseña y sesiones).
-- Evitar reservas duplicadas por reintentos con una clave de idempotencia (BUG-004).
+- Que los códigos de cancelación venzan del todo (SEC-005: hoy el código y el enlace ya no cancelan una vez terminada la reserva, `reservaYaTermino` en `server.js`; queda que tampoco muestren los datos de la reserva al consultarlos) y poder cerrar una sesión puntual del panel (AUTH-002; hoy se cierran todas juntas desde Avanzado → Contraseña y sesiones).
 - Guardar celular y correo en columnas separadas (VAL-002).
 - Definir si se siguen mostrando los nombres en el calendario público (PRIV-001, decisión de la Comisión).
 - Paginación del panel cuando haya muchas reservas (PERF-001). Hoy el panel ya trae todas de a 1000; con varios miles convendría mostrarlas por páginas.

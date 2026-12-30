@@ -56,7 +56,11 @@ for (let i = 1; i <= 61; i++) {
   db.lista_espera.push({ id: i, espacio_id: 3, email: i === 3 ? 'falla-brevo@example.com' : `espera${i}@example.com`, mes: '2026-11',
     creado_en: new Date(Date.UTC(2026, 10, 10, 12, i)).toISOString(), avisado_en: null });
 }
+// BUG-004: para hacer fallar solo la búsqueda del reintento (la 2.ª lectura de reservas del pedido;
+// la 1.ª es la del tope diario)
+let lecturasHastaFallar = 0;
 const mini = crearMiniPostgrest(db, {
+  fallar: (tabla, metodo) => tabla === 'reservas' && metodo === 'GET' && lecturasHastaFallar > 0 && --lecturasHastaFallar === 0,
   unicas: { reservas: [['espacio_id', 'fecha', 'hora_inicio']] },
   porDefecto: { reservas: () => ({ created_at: new Date().toISOString().replace('Z', ''), recordatorio_enviado_en: null, asistencia: null, reservado_por_admin: false, cancelada_en: null }) }
 });
@@ -162,6 +166,64 @@ const reservasDe = email => db.reservas.filter(r => String(r.contacto).toLowerCa
       fecha: f, hora_inicio: `${h}:00`, hora_fin: `${Number(h) + 1}:00`.padStart(5, '0'), motivo: 'Estudiar' })).status);
   }
   anotar('El Altillo no tiene límite por persona: 4 reservas en el mes, todas aceptadas', altillo.every(s => s === 201), altillo.join(','));
+
+  // ===== BUG-004: reintento de una reserva cuya respuesta se perdió =====
+  const YA = 'Esa reserva ya quedó hecha a tu nombre. Te mandamos la confirmación con el código a tu correo.';
+  const esYa = x => x.status === 409 && x.datos.error === YA && x.datos.ya_reservada === true && Object.keys(x.datos).sort().join() === 'error,ya_reservada';
+  const esOcupado = x => x.status === 409 && /se solapa/.test(x.datos.error) && x.datos.ya_reservada === undefined;
+  const ver = x => `${x.status} ${JSON.stringify(x.datos)}`;
+  // Cuándo se creó, según el reloj falso del servidor
+  const creadaHace = (f, minutos) => { f.created_at = new Date(Date.now() + JSON.parse(fs.readFileSync(relojArchivo, 'utf8')).desfase_ms - minutos * 60000).toISOString().replace('Z', ''); };
+  const eva = { nombre_solicitante: 'Eva Reintento', contacto: '0985 111 222 | eva@example.com', fecha: '2026-11-30' };
+  const confirmacionesDe = email => correos().filter(c => c.to.some(t => t.email === email));
+
+  r = await reservar(eva);
+  anotar('Reintento: la primera reserva se guarda (201)', r.status === 201, ver(r));
+  const deEva = reservasDe('eva@example.com')[0];
+  creadaHace(deEva, 1);
+  const hashEva = deEva.codigo_cancelacion_hash;
+  for (let i = 0; i < 50 && confirmacionesDe('eva@example.com').length === 0; i++) await esperar(100);
+  r = await reservar(eva);
+  anotar('Reintento idéntico: 409 "ya quedó hecha a tu nombre", sin id, código ni otros datos', esYa(r), ver(r));
+  r = await reservar({ ...eva, contacto: '+595 985 111-222 |  EVA@Example.com ' });
+  anotar('Reintento con el mismo celular y correo escritos distinto: también lo reconoce', esYa(r), ver(r));
+  await esperar(500);
+  anotar('Sigue habiendo una sola reserva, con el mismo código, y un solo correo de confirmación',
+    reservasDe('eva@example.com').length === 1 && deEva.codigo_cancelacion_hash === hashEva && confirmacionesDe('eva@example.com').length === 1,
+    `${reservasDe('eva@example.com').length} reservas, ${confirmacionesDe('eva@example.com').length} correos`);
+  r = await reservar({ ...eva, contacto: '0985 999 999 | eva@example.com' });
+  anotar('Mismo correo con otro celular: mensaje de turno ocupado', esOcupado(r), ver(r));
+  r = await reservar({ ...eva, contacto: '0985 111 222 | otra.eva@example.com' });
+  anotar('Mismo celular con otro correo: mensaje de turno ocupado', esOcupado(r), ver(r));
+  r = await reservar({ ...eva, nombre_solicitante: 'Fede Otro', contacto: '0986 333 444 | fede@example.com' });
+  anotar('Otra persona: mensaje de turno ocupado', esOcupado(r), ver(r));
+  lecturasHastaFallar = 2;
+  r = await reservar(eva);
+  anotar('Si falla la búsqueda del reintento: se responde lo de siempre', esOcupado(r) && lecturasHastaFallar === 0, ver(r));
+  lecturasHastaFallar = 0;
+  deEva.reservado_por_admin = true;
+  r = await reservar(eva);
+  anotar('Una reserva cargada desde el panel no se toma como reintento', esOcupado(r), ver(r));
+  deEva.reservado_por_admin = false;
+  creadaHace(deEva, 29);
+  r = await reservar(eva);
+  anotar('Creada hace 29 minutos: todavía se reconoce', esYa(r), ver(r));
+  creadaHace(deEva, 31);
+  r = await reservar(eva);
+  anotar('Creada hace más de 30 minutos: mensaje de turno ocupado', esOcupado(r), ver(r));
+
+  // Con el cupo del mes completo, la base rechaza por el límite (CEQ03) antes que por superposición
+  const gabi = { nombre_solicitante: 'Gabi Cupo', contacto: '0987 555 666 | gabi@example.com', fecha: '2026-11-30', hora_inicio: '10:00', hora_fin: '13:00' };
+  const primera = await reservar(gabi);
+  const segunda = await reservar({ ...gabi, hora_inicio: '14:00', hora_fin: '18:00' });
+  reservasDe('gabi@example.com').forEach(f => creadaHace(f, 1));
+  r = await reservar({ ...gabi, hora_inicio: '14:00', hora_fin: '18:00' });
+  anotar('Reintento que choca con el cupo del mes: "ya quedó hecha a tu nombre"', primera.status === 201 && segunda.status === 201 && esYa(r), `${primera.status},${segunda.status} ${ver(r)}`);
+  r = await reservar({ ...gabi, fecha: '2026-11-24' });
+  anotar('Con el cupo completo, otro turno distinto sigue dando el mensaje del límite', r.status === 400 && /Ya tenés 2 reservas activas/.test(r.datos.error) && r.datos.ya_reservada === undefined, ver(r));
+  await esperar(500);
+  anotar('...y quedan solo sus 2 reservas y 2 correos', reservasDe('gabi@example.com').length === 2 && confirmacionesDe('gabi@example.com').length === 2,
+    `${reservasDe('gabi@example.com').length} reservas, ${confirmacionesDe('gabi@example.com').length} correos`);
 
   // ===== CEQ-04: Altillo en horas completas y bloqueos según el espacio =====
   r = await pedir('POST', '/api/reservas', { espacio_id: 1, nombre_solicitante: 'Dani Altillo', contacto: '0984 777 888 | dani@example.com',

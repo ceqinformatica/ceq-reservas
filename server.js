@@ -2250,6 +2250,31 @@ app.get('/api/configuracion', lecturaPublicaLimiter, (req, res) => {
   });
 });
 
+// BUG-004: si la reserva se guardó pero la respuesta se perdió (mala conexión), al reintentar la
+// base la rechaza por superposición o por el cupo del mes. true si ese turno lo acaba de reservar
+// la misma persona (mismo correo Y mismo celular), para avisarle que ya quedó hecha. Si la
+// búsqueda falla devuelve false y se responde lo de siempre.
+const MINUTOS_PARA_RECONOCER_REINTENTO = 30;
+async function esReintentoDeReserva({ espacioIdNum, fecha, hora_inicio, hora_fin, contacto }) {
+  const persona = identidadContacto(contacto);
+  if (!persona.email || !persona.celular) return false;
+  try {
+    const { data, error } = await supabase.from('reservas').select('contacto')
+      .eq('espacio_id', espacioIdNum).eq('fecha', fecha)
+      .eq('hora_inicio', hora_inicio + ':00').eq('hora_fin', hora_fin + ':00')
+      .eq('estado', 'activa').eq('reservado_por_admin', false)
+      .gte('created_at', new Date(Date.now() - MINUTOS_PARA_RECONOCER_REINTENTO * 60000).toISOString());
+    if (error) throw error;
+    return (data || []).some(f => {
+      const o = identidadContacto(f.contacto);
+      return o.email === persona.email && o.celular === persona.celular;
+    });
+  } catch (err) {
+    console.error('⚠️ No se pudo revisar si la reserva era un reintento:', err && (err.message || err.code));
+    return false;
+  }
+}
+
 app.post('/api/reservas', crearReservaLimiter, async (req, res) => {
   try {
     if (config.pausa_reservas.activa) {
@@ -2450,6 +2475,11 @@ app.post('/api/reservas', crearReservaLimiter, async (req, res) => {
     });
 
     if (error) {
+      // Un reintento puede chocar con la superposición o, antes, con el cupo del mes (BUG-004).
+      // No se devuelve ningún dato de la reserva ni se reenvía el correo.
+      if (['23505', '23P01', 'CEQ03'].includes(error.code) && await esReintentoDeReserva(datos)) {
+        return res.status(409).json({ error: 'Esa reserva ya quedó hecha a tu nombre. Te mandamos la confirmación con el código a tu correo.', ya_reservada: true });
+      }
       if (error.code === '23505' || error.code === '23P01') {
         return res.status(409).json({ error: textoPagina('error_ocupado') });
       }
