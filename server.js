@@ -5907,6 +5907,49 @@ app.post('/api/superadmin/legal/:doc', verifyAdminToken, verifySuperAdmin, verif
   }
 });
 
+// De una sola vez: al arrancar, lleva a los textos legales guardados los cambios de las encuestas
+// (cambio-legal-encuestas.js). Aplicado en producción, no vuelve a hacer nada y se puede borrar.
+async function aplicarCambioLegalEncuestas() {
+  const { cambiarPrivacidad, cambiarTerminos } = require('./cambio-legal-encuestas.js');
+  await cargarConfiguracion();
+  // Se parte de lo que está guardado de verdad (config trae el texto por defecto si no hay fila)
+  const { data, error } = await supabase.from('configuracion').select('clave, valor').in('clave', ['legal_privacidad', 'legal_terminos']);
+  if (error) throw error;
+  const aplicar = async (clave, cambio) => {
+    try {
+      const fila = (data || []).find(f => f.clave === `legal_${clave}`);
+      if (!fila) return;
+      const guardado = JSON.parse(fila.valor);
+      const nuevo = cambio(guardado);
+      if (!nuevo) return;
+      const validado = validarDocumentoLegal(nuevo.documento);
+      await guardarFilasConfig([{ clave: `legal_${clave}`, valor: comoTexto(`legal_${clave}`, validado) }]);
+      await registrarActividad('sistema', nuevo.accion, nuevo.detalle);
+    } catch (err) {
+      console.error(`⚠️ No se pudo aplicar el cambio de ${LEGAL_DOCS[clave]} (encuestas):`, err.message);
+    }
+  };
+  await aplicar('privacidad', guardado => {
+    if (guardado.version !== '1.3') return null;
+    const actual = validarDocumentoLegal(guardado);
+    const hoy = hoyEnAsuncion().toISOString().slice(0, 10);
+    const resumen = 'Se agregan las encuestas de opinión anónimas, se actualiza la dirección del sitio y se quita la mención a las tipografías de Google.';
+    const documento = {
+      ...validarContenidoLegal(cambiarPrivacidad(actual)), version: '1.4', vigente_desde: hoy,
+      historial: [{ version: actual.version, vigente_desde: actual.vigente_desde, reemplazada_en: hoy, resumen,
+        contenido: { intro: actual.intro, articulos: actual.articulos, plantillas: actual.plantillas } }, ...actual.historial].slice(0, LEGAL_LIMITES.historial)
+    };
+    return { documento, accion: `Publicó ${LEGAL_DOCS.privacidad} v1.4`, detalle: `vigente desde el ${fechaDMY(hoy)} · ${resumen}` };
+  });
+  await aplicar('terminos', guardado => {
+    if (guardado.version !== '1.4') return null;
+    const actual = validarDocumentoLegal(guardado);
+    // Solo el texto vigente: el historial conserva la dirección vieja
+    if (![actual.intro, ...actual.articulos.map(a => a.texto)].some(t => t.includes('reservas.ceq-una.com'))) return null;
+    return { documento: { ...actual, ...validarContenidoLegal(cambiarTerminos(actual)) }, accion: `Corrigió ${LEGAL_DOCS.terminos}`, detalle: `v${actual.version}` };
+  });
+}
+
 // ===== HERRAMIENTAS DEL ADMIN SUPREMO (octubre 2026) =====
 // Editar una reserva, reenviar su confirmación, ver su historial, pausar las reservas, cambiar
 // la contraseña del panel de los admins, ver el estado del sistema y bajar una copia en el momento.
@@ -7057,7 +7100,9 @@ app.use((err, req, res, next) => {
 
 // ========== INICIAR SERVIDOR ==========
 
-cargarConfiguracion().catch(error => console.error('⚠️ No se pudo leer la configuración, se usan los valores por defecto:', error));
+cargarConfiguracion().catch(error => console.error('⚠️ No se pudo leer la configuración, se usan los valores por defecto:', error))
+  .then(aplicarCambioLegalEncuestas) // de una sola vez (ver la función)
+  .catch(error => console.error('⚠️ No se pudieron revisar los textos legales (encuestas):', error.message));
 setInterval(tareasPeriodicas, INTERVALO_TAREAS_MS);
 // La cola de correos se revisa aparte, cada minuto (los reintentos no esperan a las otras tareas)
 setInterval(() => procesarColaCorreos().catch(err => {

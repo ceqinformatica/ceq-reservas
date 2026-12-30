@@ -34,6 +34,7 @@ const PRUEBAS = [
   ['Más personalización: acompañantes por espacio, avisos internos, respuestas listas y mensajes de error', 'probar_mas_personalizacion.js', [raiz, aqui]],
   ['Editor de los Términos y la Política de privacidad: comodines, seguridad, versiones e historial', 'probar_legal.js', [raiz, aqui]],
   ['Encuestas propias: permisos, respuestas anónimas, resultados, CSV y plazos', 'probar_encuestas.js', [raiz, aqui]],
+  ['Cambio de una sola vez en los textos legales guardados (encuestas)', 'probar_cambio_legal.js', [raiz, aqui]],
   ['Plazos de conservación de la Política de Privacidad', 'probar_retencion.js', [raiz, aqui]],
   ['Auditoría del 23/10: topes de correos, lista de espera, inicio de sesión, lecturas públicas, código e historial', 'probar_auditoria_octubre.js', [raiz, aqui]],
   ['Espacios creados desde el panel y cuentas con usuario y contraseña por espacio', 'probar_espacios_y_cuentas.js', [raiz, aqui]],
