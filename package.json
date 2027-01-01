@@ -14,7 +14,7 @@
     "@supabase/supabase-js": "^2.119.2",
     "bcryptjs": "^2.4.3",
     "jsonwebtoken": "^9.0.2",
-    "helmet": "^7.1.0",
+    "helmet": "^9.0.0",
     "express-rate-limit": "^7.2.0",
     "cookie-parser": "^1.4.6"
   },
